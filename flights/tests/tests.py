@@ -221,6 +221,23 @@ class AeroApiTests(Fresh, TestCase):
         self.get.return_value = response(body={"flights": []})
         self.assertIsNone(aeroapi.lookup(f, T0))
 
+    def test_schedule_only_airports_get_names_and_zones(self):
+        f = aeroapi.from_schedule({"ident_iata": "AS2152", "origin_iata": "PUW", "destination_iata": "SEA",
+                                   "scheduled_out": "2026-12-18T18:53:00Z"})
+        self.assertEqual((f["origin"]["name"], f["origin"]["city"], f["origin"]["icao"], f["origin"]["tz"]),
+                         ("Pullman-Moscow Regional Airport", "Pullman", "KPUW", "America/Los_Angeles"))
+        self.assertEqual(f["destination"]["city"], "Seattle")
+        self.assertEqual(aeroapi.from_schedule({"origin_iata": "ZZZ"})["origin"],
+                         {"code": "ZZZ", "icao": "", "name": "", "city": "", "tz": None})
+        # FlightAware's own fields win over the bundled list.
+        self.assertEqual(aeroapi._airport(airport("SEA", "KSEA", "Sea"))["tz"], "UTC")
+        # Flights stored before this fix are filled in when loaded.
+        store._state().set("flights", [{"id": "old", "origin": {"code": "PUW", "name": "", "tz": None},
+                                        "destination": {"code": "SEA"}}])
+        store.reset_cache()
+        old = store.flights()[0]
+        self.assertEqual((old["origin"]["city"], old["destination"]["tz"]), ("Pullman", "America/Los_Angeles"))
+
     def test_position(self):
         self.get.return_value = response(body={"last_position": {
             "latitude": 45.1, "longitude": -122.3, "altitude": 350, "groundspeed": 460, "heading": 180,

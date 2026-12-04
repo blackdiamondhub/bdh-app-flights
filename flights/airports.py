@@ -28,9 +28,9 @@ def _airports():
         for line in f:
             if line.startswith("#"):
                 continue
-            iata, icao, kind, name, city, region, country, lat, lon, keywords = line.rstrip("\n").split("\t")
+            iata, icao, kind, name, city, region, country, lat, lon, keywords, tz = line.rstrip("\n").split("\t")
             out.append({"code": iata, "icao": icao, "kind": kind, "name": name, "city": city, "region": region,
-                        "country": country, "lat": float(lat), "lon": float(lon),
+                        "country": country, "lat": float(lat), "lon": float(lon), "tz": tz,
                         "_city": " ".join(fold(city)), "_name": " ".join(fold(name)),
                         "_words": set(fold(" ".join((city, name, region, country, keywords))))})
     return out
@@ -54,6 +54,18 @@ def public(a):
 def get(code):
     """The airport with this IATA or ICAO code, or None."""
     return _by_code().get(str(code or "").strip().upper())
+
+
+def fill(a):
+    """A flight's origin/destination with any blank name, city, ICAO code or
+    time zone taken from the bundled list (schedules only give a code)."""
+    a = dict(a or {})
+    known = get(a.get("code")) or get(a.get("icao"))
+    if known:
+        for key in ("name", "city", "icao", "tz"):
+            if not a.get(key):
+                a[key] = known[key] or a.get(key)
+    return a
 
 
 def search(query, limit=8):

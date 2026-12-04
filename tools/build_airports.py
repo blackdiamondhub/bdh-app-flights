@@ -2,7 +2,9 @@
 
     python tools/build_airports.py
 
-Keeps airports with scheduled passenger service and an IATA code.
+Keeps airports with scheduled passenger service and an IATA code. Time zones
+come from each airport's position (``pip install timezonefinder``, build time
+only), so schedule-only flights show local times before FlightAware has them.
 """
 import csv
 import io
@@ -25,6 +27,9 @@ def clean(text):
 
 
 def main():
+    from timezonefinder import TimezoneFinder
+
+    tzf = TimezoneFinder()
     countries = {c["code"]: c["name"] for c in fetch("countries.csv")}
     rows = []
     for a in fetch("airports.csv"):
@@ -34,9 +39,10 @@ def main():
             continue
         cc = a["iso_country"]
         region = a["iso_region"].split("-", 1)[-1] if cc in REGION_COUNTRIES else ""
+        lat, lon = float(a["latitude_deg"]), float(a["longitude_deg"])
         rows.append([iata, clean(a["icao_code"] or a["gps_code"]), kind, clean(a["name"]), clean(a["municipality"]),
-                     region, clean(countries.get(cc, cc)), f"{float(a['latitude_deg']):.3f}",
-                     f"{float(a['longitude_deg']):.3f}", clean(a["keywords"])[:80]])
+                     region, clean(countries.get(cc, cc)), f"{lat:.3f}", f"{lon:.3f}", clean(a["keywords"])[:80],
+                     tzf.timezone_at(lng=lon, lat=lat) or ""])
     rows.sort()
     seen, unique = set(), []
     for r in rows:
@@ -45,7 +51,8 @@ def main():
             unique.append(r)
     OUT.parent.mkdir(exist_ok=True)
     with OUT.open("w", encoding="utf-8", newline="\n") as f:
-        f.write("# iata\ticao\tkind\tname\tcity\tregion\tcountry\tlat\tlon\tkeywords  (OurAirports, public domain)\n")
+        f.write("# iata\ticao\tkind\tname\tcity\tregion\tcountry\tlat\tlon\tkeywords\ttz  (OurAirports, public domain;"
+                " tz: timezone-boundary-builder, ODbL)\n")
         for r in unique:
             f.write("\t".join(r) + "\n")
     print(f"{len(unique)} airports -> {OUT}")
