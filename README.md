@@ -47,6 +47,8 @@ Polling stops once the flight is at the gate or is cancelled. Arrival times on t
 
 Finished flights drop off the list on their own: 10 minutes after touchdown, 12 hours after a cancelled or diverted flight's departure time, and 24 hours after the departure time of a flight that never took off.
 
+The app sleeps between flights like other on-demand apps. It holds itself awake from 2 hours before a flight departs until it lands (or 30 minutes past its expected arrival), and has the hub wake it for the polls before that.
+
 The app keeps a spend ledger and stays under AeroAPI's rate limit. Every call is counted against `monthly_budget`.
 
 ## Development

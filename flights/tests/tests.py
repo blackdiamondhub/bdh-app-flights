@@ -426,6 +426,66 @@ class WorkerTests(Fresh, TestCase):
         self.assertEqual(store.flights(), [])
 
 
+class LifecycleTests(Fresh, TestCase):
+    """Awake from two hours before departure until landing; asleep (with a wake) otherwise."""
+
+    def setUp(self):
+        super().setUp()
+        worker.reset_lifecycle()
+        self.addCleanup(worker.reset_lifecycle)
+        self.hold = patch.object(worker.lifecycle, "hold").start()
+        self.release = patch.object(worker.lifecycle, "release").start()
+        self.wake_at = patch.object(worker.lifecycle, "wake_at").start()
+        self.cancel = patch.object(worker.lifecycle, "cancel_wake").start()
+
+    def test_plan(self):
+        self.assertEqual(store.awake_plan(T0), (None, None))
+        f = self.tracked()  # leaves T0 + 3 h, arrives T0 + 5 h
+        self.assertEqual(store.awake_plan(T0), (None, T0 + H))
+        self.assertEqual(store.awake_plan(T0 + H), (T0 + 5 * H + store.AWAKE_AFTER, None))
+        store.update(f["id"], {"est_in": T0 + 6 * H}, T0 + 2 * H)  # running late: held longer
+        self.assertEqual(store.awake_plan(T0 + 2 * H)[0], T0 + 6 * H + store.AWAKE_AFTER)
+        store.update(f["id"], {"act_off": T0 + 3 * H, "act_on": T0 + 5 * H}, T0 + 5 * H)  # landed
+        self.assertEqual(store.awake_plan(T0 + 5 * H), (None, None))
+
+    def test_wakes_for_polls_before_the_window(self):
+        far = aeroapi.iso(T0 + 30 * H)
+        self.tracked(scheduled_out=far, estimated_out=far,
+                     scheduled_in=aeroapi.iso(T0 + 32 * H), estimated_in=aeroapi.iso(T0 + 32 * H))
+        self.assertEqual(store.awake_plan(T0), (None, T0 + 6 * H))  # the poll a day out
+
+    def test_cancelled_and_overdue_flights_dont_keep_it_up(self):
+        f = self.tracked()
+        self.assertIsNone(store.awake_plan(T0 + 5 * H + store.AWAKE_AFTER + 1)[0])
+        store.update(f["id"], {"cancelled": True}, T0 + H)
+        self.assertEqual(store.awake_plan(T0 + H), (None, None))
+
+    def test_sync_tells_the_hub_only_about_changes(self):
+        worker.sync_lifecycle(T0)
+        self.release.assert_called_once_with("flights")
+        self.cancel.assert_called_once_with("flights")
+        self.tracked()
+        worker.sync_lifecycle(T0)
+        self.assertEqual(self.wake_at.call_args.args[1].timestamp(), T0 + H)
+        worker.sync_lifecycle(T0 + 60)
+        self.assertEqual((self.wake_at.call_count, self.hold.call_count), (1, 0))
+        worker.sync_lifecycle(T0 + H)  # woken: hold until it lands, no further wake
+        self.assertEqual(self.hold.call_args.args[1].timestamp(), T0 + 5 * H + store.AWAKE_AFTER)
+        self.assertEqual(self.cancel.call_count, 2)
+
+    def test_far_flights_are_capped_to_the_hub_limits(self):
+        self.tracked(now=T0 + 40 * 86400)
+        worker.sync_lifecycle(T0)
+        self.assertEqual(self.wake_at.call_args.args[1].timestamp(), T0 + worker.WAKE_MAX_S)
+        worker.reset_lifecycle()
+        self.tracked(now=T0 - 3 * H, fa_flight_id="long", ident_iata="AS9",
+                     scheduled_in=aeroapi.iso(T0 + 30 * H), estimated_in=aeroapi.iso(T0 + 30 * H))
+        worker.sync_lifecycle(T0)
+        self.assertEqual(self.hold.call_args.args[1].timestamp(), T0 + worker.HOLD_MAX_S)
+        worker.sync_lifecycle(T0 + worker.HOLD_MAX_S - worker.HOLD_RENEW_S + 1)
+        self.assertEqual((self.hold.call_count, self.wake_at.call_count), (2, 2))
+
+
 class HomepageTests(Fresh, TestCase):
     def test_levels(self):
         self.assertEqual(homepage.status().text, "No flights")
@@ -579,7 +639,7 @@ class PluginTests(SimpleTestCase):
     def test_manifest(self):
         from flights.plugin import spec
         m = spec.manifest()
-        self.assertEqual((m["api_version"], m["network"], m["lifecycle"]), (2, "outbound", "always"))
+        self.assertEqual((m["api_version"], m["network"], m["lifecycle"]), (2, "outbound", "on_demand"))
         self.assertEqual(m["permissions"], ["alerts", "ha.call:notify.*"])
 
 

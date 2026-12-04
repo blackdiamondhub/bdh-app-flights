@@ -5,14 +5,19 @@ flight days away costs nothing until the day before. Changes (delay, gate,
 departed, landed, cancelled, diverted) become a hub popup when the flight has
 popups on, and a phone notification through Home Assistant for the event
 kinds switched on in the settings.
+
+The app is ``on_demand``: it holds itself awake from two hours before a
+flight leaves until it lands, and asks the hub to wake it for the next one
+(``store.awake_plan``). Between flights it sleeps like any other app.
 """
+import datetime as dt
 import logging
 import os
 import sys
 import threading
 import time
 
-from bdh_sdk import alerts
+from bdh_sdk import alerts, lifecycle
 from bdh_sdk.settings import app_setting
 
 from . import aeroapi, store
@@ -176,6 +181,47 @@ def tick(now=None):
             pass  # removed meanwhile
 
 
+HOLD_KEY = WAKE_KEY = "flights"
+HOLD_MAX_S = 23 * 3600  # the hub takes holds up to 24 h ahead; longer ones are renewed
+HOLD_RENEW_S = 3600
+WAKE_MAX_S = 29 * 86400  # and wakes up to 30 days; a farther one wakes early and re-plans
+
+_UNKNOWN = object()
+_told = {"hold": _UNKNOWN, "hold_until": None, "wake": _UNKNOWN}  # what the hub was last told
+
+
+def _utc(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+
+
+def sync_lifecycle(now=None):
+    """Tell the hub when to keep the app up and when to wake it; only calls it on changes."""
+    now = time.time() if now is None else now
+    hold, wake = store.awake_plan(now)
+    try:
+        if hold != _told["hold"] or (hold is not None and _told["hold_until"] < hold
+                                     and _told["hold_until"] - now <= HOLD_RENEW_S):
+            if hold is None:
+                lifecycle.release(HOLD_KEY)
+                until = None
+            else:
+                until = min(hold, now + HOLD_MAX_S)
+                lifecycle.hold(HOLD_KEY, _utc(until), "flight about to leave or in the air")
+            _told.update(hold=hold, hold_until=until)
+        if wake != _told["wake"]:
+            if wake is None:
+                lifecycle.cancel_wake(WAKE_KEY)
+            else:
+                lifecycle.wake_at(WAKE_KEY, _utc(min(wake, now + WAKE_MAX_S)), "next flight")
+            _told["wake"] = wake
+    except Exception:
+        log.warning("flights: couldn't update the keep-awake hold or wake", exc_info=True)
+
+
+def reset_lifecycle():
+    _told.update(hold=_UNKNOWN, hold_until=None, wake=_UNKNOWN)
+
+
 def poke():
     """Wake the poller after a change so a new schedule is picked up."""
     _wake.set()
@@ -185,6 +231,7 @@ def _run():
     while True:
         try:
             tick()
+            sync_lifecycle()
             nxt = store.next_wake()
             wait = 300 if nxt is None else max(1.0, min(300.0, nxt - time.time()))
         except Exception:

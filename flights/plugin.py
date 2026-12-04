@@ -1,6 +1,6 @@
 from bdh_sdk import PluginSpec, SettingsPage, Setting, Tile
 from bdh_sdk.alerts import CHIMES
-from bdh_sdk.plugins import BOOL, CHOICE, LIFECYCLE_ALWAYS, NETWORK_OUTBOUND, SECRET, STR
+from bdh_sdk.plugins import BOOL, CHOICE, NETWORK_OUTBOUND, SECRET, STR
 
 CHIME_CHOICES = (("none", "No chime"),) + tuple(
     (c, c.replace("-", " ").capitalize()) for c in CHIMES)
@@ -41,7 +41,7 @@ spec = PluginSpec(
     permissions=("alerts", "ha.call:notify.*"),
     # FlightAware AeroAPI.
     network=NETWORK_OUTBOUND,
-    # The poller has to run to catch delays and landings.
-    lifecycle=LIFECYCLE_ALWAYS,
+    # on_demand (the default): the poller holds the app awake from two hours before a
+    # flight leaves until it lands, and asks to be woken for the next one.
     memory_mb=96,
 )
