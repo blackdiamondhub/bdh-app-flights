@@ -18,6 +18,8 @@ import zoneinfo
 from bdh_sdk.settings import app_setting
 from bdh_sdk.storage import app_state
 
+from . import airports
+
 APP = "flights"
 MAX_FLIGHTS = 20
 SEARCH_TTL = 15 * 60
@@ -60,6 +62,10 @@ def _load():
     if _flights is None:
         st = _state()
         _flights = [f for f in (st.get("flights") or []) if isinstance(f, dict) and f.get("id")]
+        for f in _flights:  # flights added from schedules before 0.3.0b2 have codes only
+            for end in ("origin", "destination"):
+                if isinstance(f.get(end), dict):
+                    f[end] = airports.fill(f[end])
         _ledger = st.get("ledger") or {}
         if not isinstance(_ledger, dict):
             _ledger = {}

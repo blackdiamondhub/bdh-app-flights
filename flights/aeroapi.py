@@ -248,10 +248,10 @@ def parse_airport(text, what):
 
 def _airport(a):
     if isinstance(a, dict):
-        return {"code": a.get("code_iata") or a.get("code_lid") or a.get("code") or "",
-                "icao": a.get("code_icao") or a.get("code") or "", "name": a.get("name") or "",
-                "city": a.get("city") or "", "tz": a.get("timezone")}
-    return {"code": a or "", "icao": "", "name": "", "city": "", "tz": None}
+        return airports.fill({"code": a.get("code_iata") or a.get("code_lid") or a.get("code") or "",
+                              "icao": a.get("code_icao") or a.get("code") or "", "name": a.get("name") or "",
+                              "city": a.get("city") or "", "tz": a.get("timezone")})
+    return airports.fill({"code": a or "", "icao": "", "name": "", "city": "", "tz": None})
 
 
 def from_flight(f):
