@@ -25,6 +25,11 @@ body.fl-page {
   border-radius: 16px; padding: 14px 18px; margin-bottom: 18px; display: flex; gap: 12px; align-items: center;
 }
 .fl-warn[hidden] { display: none; }
+.fl-warn.info { background: rgba(120, 170, 255, .10); border-color: rgba(120, 170, 255, .30); color: #c9d6e8; }
+.fl-warn > span { flex: 1; min-width: 0; }
+.fl-warn a.fl-btn { text-decoration: none; white-space: nowrap; }
+.fl-calmark { color: #8fa3bd; font-size: 14px; margin-left: 8px; }
+.fl-fromcal i { margin-right: 6px; }
 
 .fl-main { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 22px; align-items: start; }
 .fl-list { display: flex; flex-direction: column; gap: 12px; }

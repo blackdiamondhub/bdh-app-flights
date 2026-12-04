@@ -8,6 +8,7 @@ A flight record holds what FlightAware last told us (scheduled, estimated and
 actual gate-out/takeoff/landing/gate-in times, gates, delays) plus what we
 already notified about, so each change is announced once.
 """
+import copy
 import datetime as dt
 import threading
 import time
@@ -36,9 +37,16 @@ EVENT_SETTING = {"delay": "notify_delay", "ontime": "notify_delay", "gate": "not
                  "departed": "notify_progress", "landed": "notify_progress",
                  "cancelled": "notify_cancel", "diverted": "notify_cancel"}
 
+# Flights added from a calendar (see ``calsync``).
+MAX_AUTO = 10  # tracked at once, within MAX_FLIGHTS
+DISMISS_KEEP = 7 * 86400  # a removed calendar flight stays dismissed until this long after departure
+SAME_FLIGHT = 12 * 3600  # the same number departing within this is the same flight (one per day)
+CALENDAR_PARTS = ("dismissals", "attempts", "lookups", "cache", "backoff")
+
 _lock = threading.RLock()
 _flights = None
 _ledger = None
+_cal = None  # calendar bookkeeping: {"dismissals": [...], "attempts": {}, "lookups": {}, "cache": {}, "backoff": {}}
 _searches = {}  # key -> (expires, [candidate, ...]); memory only
 _positions = {}  # flight id -> (expires, position)
 
@@ -48,26 +56,35 @@ def _state():
 
 
 def _load():
-    global _flights, _ledger
+    global _flights, _ledger, _cal
     if _flights is None:
         st = _state()
         _flights = [f for f in (st.get("flights") or []) if isinstance(f, dict) and f.get("id")]
         _ledger = st.get("ledger") or {}
         if not isinstance(_ledger, dict):
             _ledger = {}
+        cal = st.get("calendar")
+        cal = cal if isinstance(cal, dict) else {}
+        _cal = {}
+        for k in CALENDAR_PARTS:
+            kind = list if k == "dismissals" else dict
+            _cal[k] = cal[k] if isinstance(cal.get(k), kind) else kind()
 
 
 def _save():
     st = _state()
+    # Calendar bookkeeping first: a removal's dismissal must never be lost while
+    # the flight is gone, or the next calendar pass would add it straight back.
+    st.set("calendar", _cal)
     st.set("flights", _flights)
     st.set("ledger", _ledger)
 
 
 def reset_cache():
     """Forget the in-memory copy (tests, or after the state store changes)."""
-    global _flights, _ledger
+    global _flights, _ledger, _cal
     with _lock:
-        _flights = _ledger = None
+        _flights = _ledger = _cal = None
         _searches.clear()
         _positions.clear()
 
@@ -264,8 +281,12 @@ def arr_delay(f):
     return 0
 
 
-def track(cand, popups=False, now=None):
-    """Start tracking a search result. Its data is already fresh, so no lookup is needed."""
+def track(cand, popups=False, now=None, source=None):
+    """Start tracking a search result. Its data is already fresh, so no lookup is needed.
+
+    ``source`` (``{"provider", "id", "occurrence"}``) marks a flight added from a
+    calendar event; no event text is kept.
+    """
     now = time.time() if now is None else now
     with _lock:
         _load()
@@ -278,7 +299,9 @@ def track(cand, popups=False, now=None):
                 raise ValueError(f"Already tracking {f['ident']}.")
         f = {"id": uuid.uuid4().hex[:10], "popups": bool(popups), "added": now,
              "last_poll": now if cand.get("live") else None, "notified": {}, "error": ""}
-        f.update({k: v for k, v in cand.items() if k != "live"})
+        f.update({k: v for k, v in cand.items() if k not in ("live", "source")})
+        if source:
+            f["source"] = {k: str(source.get(k) or "") for k in ("provider", "id", "occurrence")}
         f["notified"] = _baseline(f)
         f["next_poll"] = next_poll(f, now)
         _flights.append(f)
@@ -294,15 +317,114 @@ def _baseline(f):
             "cancelled": bool(f.get("cancelled")), "diverted": bool(f.get("diverted"))}
 
 
-def remove(flight_id):
+def remove(flight_id, dismiss=False, now=None):
+    """Stop tracking a flight. ``dismiss`` (someone removed it) also keeps a
+    calendar-added flight from being added again, in the same write."""
+    now = time.time() if now is None else now
     with _lock:
         _load()
-        before = len(_flights)
-        _flights[:] = [f for f in _flights if f["id"] != flight_id]
-        if len(_flights) == before:
+        gone = [f for f in _flights if f["id"] == flight_id]
+        if not gone:
             raise LookupError(flight_id)
+        _flights[:] = [f for f in _flights if f["id"] != flight_id]
+        f = gone[0]
+        if dismiss and f.get("source"):
+            dep = f.get("sched_out") or dep_time(f) or now
+            _cal["dismissals"].append({"flight": flight_key(f), "ident": f.get("ident", ""), "dep": dep,
+                                       "source": source_key(f["source"]), "until": dep + DISMISS_KEEP})
         _positions.pop(flight_id, None)
         _save()
+
+
+# --- calendar-added flights ---------------------------------------------------
+
+def source_key(src):
+    """``provider|event id|occurrence``: one calendar event occurrence, stable across time edits."""
+    return "|".join(str((src or {}).get(k) or "") for k in ("provider", "id", "occurrence"))
+
+
+def flight_key(f):
+    """``AS2152@2026-12-18``: the flight number and its departure date at the origin."""
+    dep = f.get("sched_out") or dep_time(f)
+    if dep is None:
+        return f.get("ident", "")
+    day = dt.datetime.fromtimestamp(dep, zone((f.get("origin") or {}).get("tz"))).date()
+    return f"{f.get('ident', '')}@{day.isoformat()}"
+
+
+def dismissed(ident, dep, src_key, fkey=""):
+    """Was this flight removed after being added from a calendar? It matches
+    by flight (its flight key once resolved, or the same number departing
+    within ``SAME_FLIGHT``, from any calendar) or by event (the same number
+    from the same event occurrence, whatever its time now says)."""
+    with _lock:
+        _load()
+        return any((fkey and d.get("flight") == fkey)
+                   or (d.get("ident") == ident and (abs((d.get("dep") or 0) - dep) < SAME_FLIGHT
+                                                     or (src_key and d.get("source") == src_key)))
+                   for d in _cal["dismissals"])
+
+
+def tracking(ident, dep, src_key):
+    """The tracked flight this calendar candidate already is, or None."""
+    for f in flights():
+        if f.get("ident") != ident:
+            continue
+        if src_key and source_key(f.get("source")) == src_key:
+            return f
+        when = f.get("sched_out") or dep_time(f)
+        if when is not None and abs(when - dep) < SAME_FLIGHT:
+            return f
+    return None
+
+
+def auto_count():
+    return sum(1 for f in flights() if f.get("source"))
+
+
+def auto_track(cand, source, now=None):
+    """Track a flight found in a calendar, with popups on.
+
+    Rechecks the dismissals and the cap under the lock, since a lookup can race
+    a removal. ValueError when it mustn't be added.
+    """
+    now = time.time() if now is None else now
+    with _lock:
+        dep = cand.get("sched_out") or dep_time(cand) or now
+        if dismissed(cand.get("ident", ""), dep, source_key(source), flight_key(cand)):
+            raise ValueError(f"{cand.get('ident')} was removed; not adding it again.")
+        if auto_count() >= MAX_AUTO:
+            raise ValueError(f"Already tracking {MAX_AUTO} flights from calendars.")
+        if tracking(cand.get("ident", ""), dep, source_key(source)):
+            raise ValueError(f"Already tracking {cand.get('ident')}.")
+        return track(cand, popups=True, now=now, source=source)
+
+
+def calendar_state(part):
+    """A copy of one part of the calendar bookkeeping (see ``CALENDAR_PARTS``)."""
+    with _lock:
+        _load()
+        return copy.deepcopy(_cal[part])
+
+
+def set_calendar_state(part, value):
+    with _lock:
+        _load()
+        _cal[part] = copy.deepcopy(value)
+        _save()
+
+
+def prune_calendar(now=None):
+    """Forget dismissals 7 days after departure, and old attempts and cached lookups."""
+    now = time.time() if now is None else now
+    with _lock:
+        _load()
+        before = copy.deepcopy(_cal)
+        _cal["dismissals"] = [d for d in _cal["dismissals"] if (d.get("until") or 0) > now]
+        _cal["attempts"] = {k: a for k, a in _cal["attempts"].items() if (a.get("until") or 0) > now}
+        _cal["cache"] = {k: c for k, c in _cal["cache"].items() if (c.get("expires") or 0) > now}
+        if _cal != before:
+            _save()
 
 
 def set_popups(flight_id, on):
@@ -531,7 +653,8 @@ def snapshot(f, now=None):
     now = time.time() if now is None else now
     pill, detail = label(f, now)
     o, d = f.get("origin") or {}, f.get("destination") or {}
-    out = {k: v for k, v in f.items() if k != "notified"}
+    out = {k: v for k, v in f.items() if k not in ("notified", "source")}
+    out["from_calendar"] = bool(f.get("source"))
     out.update({
         "phase": phase(f), "pill": pill, "detail": detail,
         "dep_delay": dep_delay(f), "arr_delay": arr_delay(f),
