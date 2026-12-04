@@ -47,10 +47,14 @@
     return Math.max(2, Math.min(98, 100 * (state.now - off) / (on - off)));
   }
 
+  function calMark(f) {
+    return f.from_calendar ? `<i class="fa-regular fa-calendar fl-calmark" title="Added from your calendar"></i>` : "";
+  }
+
   function card(f) {
     const err = f.error ? `<div class="fl-errline">${esc(f.error)}</div>` : "";
     return `<div class="fl-card${f.id === selected ? " sel" : ""}${["landed", "cancelled"].includes(f.phase) ? " dim" : ""}" data-id="${esc(f.id)}">
-      <div class="fl-what"><b>${esc(f.ident)}</b><span class="fl-route">${route(f)}</span>
+      <div class="fl-what"><b>${esc(f.ident)}</b><span class="fl-route">${route(f)}</span>${calMark(f)}
         <div class="fl-sub">${esc(f.detail)}</div>${err}</div>
       <span class="fl-pill ${pillClass(f.pill)}">${esc(f.pill)}</span></div>`;
   }
@@ -70,7 +74,8 @@
     const updated = f.last_poll ? `Updated ${ago(state.now - f.last_poll)}` : "Not looked up yet";
     const next = f.next_poll ? ` · next ${esc(f.next_label || "")}` : "";
     return `<div class="fl-top"><div><b>${esc(f.ident)}</b>
-        <div class="fl-sub">${[f.registration, f.aircraft_type].filter(Boolean).map(esc).join(" · ")}</div></div>
+        <div class="fl-sub">${[f.registration, f.aircraft_type].filter(Boolean).map(esc).join(" · ")}</div>
+        ${f.from_calendar ? `<div class="fl-sub fl-fromcal"><i class="fa-regular fa-calendar"></i>Added from your calendar</div>` : ""}</div>
         <span class="fl-pill ${pillClass(f.pill)}">${esc(f.pill)}</span></div>
       <div class="fl-big">
         <div class="fl-ap">${esc(o.code)}<small>${city(o)}<br>${esc(left)}</small></div>
@@ -105,6 +110,10 @@
     }[state.usage];
     $("fl-usage").hidden = !state.has_key || !usageMsg;
     $("fl-usage-text").textContent = usageMsg || "";
+    const cal = (state.calendar && state.calendar.banners) || [];
+    $("fl-cal").innerHTML = cal.map(b => `<div class="fl-warn${b.kind === "info" ? " info" : ""}">
+      <i class="fa-regular fa-calendar"></i><span>${esc(b.text)}</span>
+      ${b.link ? `<a class="fl-btn small ghost" href="${esc(b.link)}" target="_top">${esc(b.cta)}</a>` : ""}</div>`).join("");
     $("fl-empty").hidden = fl.length > 0;
     $("fl-list").innerHTML = fl.map(card).join("");
     const cur = fl.find(f => f.id === selected);

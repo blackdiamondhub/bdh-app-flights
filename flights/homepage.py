@@ -51,7 +51,8 @@ def run_action(row_id, action_id, mode=None):
 
 
 def remove(flight_id):
-    store.remove(flight_id)
+    """Someone stopped tracking it: a calendar flight stays dismissed (``store.remove``)."""
+    store.remove(flight_id, dismiss=True)
     from bdh_sdk import alerts
     alerts.dismiss(store.APP, f"flight:{flight_id}")
     worker.poke()

@@ -325,8 +325,8 @@ def search(mode, ident="", origin="", destination="", date="", now=None):
     live = end <= now + LIVE_AHEAD
     if not live and start > now + 365 * 86400:
         raise ValueError("Schedules only go a year ahead.")
-    window = {"start": iso(start), "end": iso(end)}
     if mode == "route":
+        window = {"start": iso(start), "end": iso(end)}
         o, d = parse_airport(origin, "departure"), parse_airport(destination, "arrival")
         if o == d:
             raise ValueError("Pick two different airports.")
@@ -337,8 +337,19 @@ def search(mode, ident="", origin="", destination="", date="", now=None):
         data = _get(f"/schedules/{window['start']}/{window['end']}",
                     {"origin": o, "destination": d, "include_codeshares": "false"}, "schedules", now)
         return _sorted(from_schedule(s) for s in data.get("scheduled") or [])
+    return by_ident(ident, start, end, now)
+
+
+def by_ident(ident, start, end, now=None):
+    """Flights with this number departing in the UTC interval ``start``..``end`` (epochs).
+
+    Live flights when the interval is inside FlightAware's live window, else
+    airline schedules. One paid call.
+    """
+    now = time.time() if now is None else now
     airline, number = parse_ident(ident)
-    if live:
+    window = {"start": iso(start), "end": iso(end)}
+    if start >= now - LIVE_BACK and end <= now + LIVE_AHEAD:
         data = _get(f"/flights/{airline}{number}", {**window, "ident_type": "designator"}, "flights", now)
         return _sorted(from_flight(f) for f in data.get("flights") or [] if not f.get("blocked"))
     data = _get(f"/schedules/{window['start']}/{window['end']}",

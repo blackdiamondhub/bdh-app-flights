@@ -1,0 +1,55 @@
+{% extends 'hub_settings/_layout.html' %}
+
+{% block title %}Calendar · Flights · Settings{% endblock %}
+
+{% block section %}
+<style>
+    .fc-v { color: var(--mut); font-size: 15px; text-align: right; }
+    .fc-note a { color: inherit; text-decoration: underline; margin-left: 6px; }
+</style>
+
+<div class="hst-head">
+    <div>
+        <h2>Flights from your calendar</h2>
+        <p>Flight numbers in the calendars you share from the Calendar app are looked up on FlightAware and tracked, with popups and phone notifications.</p>
+    </div>
+    {% if s.state == 'granted' and s.enabled %}
+    <form method="post" class="act">
+        {% csrf_token %}
+        <button class="hst-btn ghost">Check now</button>
+    </form>
+    {% endif %}
+</div>
+
+{% if not s.enabled %}
+<div class="hst-note">“Add flights from my calendar” is off in <a href="{{ settings_url }}">Flights settings</a>.</div>
+{% endif %}
+{% for b in calendar.banners %}
+<div class="hst-note fc-note{% if b.kind == 'warn' %} bad{% endif %}">{{ b.text }}{% if b.link %}<a href="{{ b.link }}" target="_top">{{ b.cta }}</a>{% endif %}</div>
+{% endfor %}
+{% if s.state == 'unavailable' %}
+<div class="hst-note bad">Couldn't ask the hub about shared calendars just now.</div>
+{% endif %}
+{% if paused %}
+<div class="hst-note bad">{{ paused }}</div>
+{% endif %}
+
+<div class="hst-card">
+    <div class="hst-row">
+        <div class="lbl"><b>Calendars</b><small>{% if providers %}From {{ providers }}{% else %}None shared{% endif %}</small></div>
+        <span class="fc-v">{{ s.events|default:0 }} upcoming event{{ s.events|default:0|pluralize }}</span>
+    </div>
+    <div class="hst-row">
+        <div class="lbl"><b>Calendar flights tracked</b><small>Removed ones aren't added again</small></div>
+        <span class="fc-v">{{ auto }} of {{ max_auto }}</span>
+    </div>
+    <div class="hst-row">
+        <div class="lbl"><b>FlightAware lookups today</b><small>Stops at 80% of the monthly limit</small></div>
+        <span class="fc-v">{{ lookups }} of {{ max_lookups }}</span>
+    </div>
+    <div class="hst-row">
+        <div class="lbl"><b>Last checked</b></div>
+        <span class="fc-v">{{ last_run|default:"Not yet" }}</span>
+    </div>
+</div>
+{% endblock %}

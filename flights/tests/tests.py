@@ -640,7 +640,10 @@ class PluginTests(SimpleTestCase):
         from flights.plugin import spec
         m = spec.manifest()
         self.assertEqual((m["api_version"], m["network"], m["lifecycle"]), (2, "outbound", "on_demand"))
-        self.assertEqual(m["permissions"], ["alerts", "ha.call:notify.*"])
+        self.assertEqual(m["permissions"], ["alerts", "ha.call:notify.*", "reads:calendar.upcoming/1"])
+        self.assertEqual(m["reads"], [{"contract": "calendar.upcoming/1",
+                                       "why": "Find flights in your calendar and track them automatically"}])
+        self.assertEqual(m["wake_every"], 1800)
 
 
 class HubFrameLayoutTests(SimpleTestCase):

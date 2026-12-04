@@ -28,6 +28,20 @@ Data comes from [FlightAware AeroAPI](https://www.flightaware.com/aeroapi/). The
 | `notify_gate` | Toggle phone notifications for gate changes. |
 | `notify_progress` | Toggle phone notifications for takeoff and landing. |
 | `notify_cancel` | Toggle phone notifications for cancellations and diversions. |
+| `calendar_autoadd` | Add flights from my calendar (see below). Default on. |
+
+## Flights from your calendar (beta)
+
+Flights reads the `calendar.upcoming/1` dataset that the Calendar app publishes for the calendars you share with other apps. The admin approves this as the permission `reads:calendar.upcoming/1` ("Read your upcoming calendar events") when installing Flights. Flights finds flight numbers in event titles and tracks each one it can confirm on FlightAware. Popups and phone notifications are on for these flights.
+
+- **Titles it understands:** `PUW ➤ SEA Alaska Flight 2152`, `Flight to Seattle (AS 2152)`, `AS2152 PUW-SEA`, `Alaska Airlines 2152`, `UA 123 SFO → JFK`, `Delta 123`, `Flight ASA2152`. The airline can be a common airline name, an IATA code or an ICAO code. A route is used only when both ends are known airport codes. A title with no flight number is never a match.
+- **How a flight is confirmed:** one lookup by flight number over the event start ±12 h (UTC). Exactly one result must depart within ±3 h of the event start and, when the title gives a route, fly that route. Lookups are cached per flight number and day.
+- **Removing a flight:** a calendar flight you stop tracking isn't added again, even if the event's time is edited. This lasts until 7 days after departure. A different flight number on the same event (a rebooking) is added.
+- **Limits:** at most 10 calendar lookups a day and 10 calendar flights at once. Calendar lookups stop at 80 % of `monthly_budget`, so the rest is kept for manual searches and polling. Errors back off, and the backoff is saved across restarts. A flight that can't be confirmed is retried after 1 day, then 3 days, then given up.
+- **When it checks:** on start, whenever Calendar publishes, and every 30 minutes (the manifest's `wake_every`).
+- **Where to look:** Settings → Flights → Calendar shows what was found and why lookups are paused. Admins see banners in the app when calendar reading is off, when Calendar isn't installed, when no calendar is shared, or when no phone notification target is set.
+
+Only the matched flight and its source key (provider, event id and occurrence) are stored. Event titles aren't kept.
 
 ## Polling and cost
 

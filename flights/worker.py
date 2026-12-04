@@ -8,7 +8,10 @@ kinds switched on in the settings.
 
 The app is ``on_demand``: it holds itself awake from two hours before a
 flight leaves until it lands, and asks the hub to wake it for the next one
-(``store.awake_plan``). Between flights it sleeps like any other app.
+(``store.awake_plan``). Between flights it sleeps like any other app; the
+manifest's ``wake_every`` brings it up every 30 minutes to check the shared
+calendars (``calsync``), which also run on start and whenever Calendar
+publishes.
 """
 import datetime as dt
 import logging
@@ -20,7 +23,7 @@ import time
 from bdh_sdk import alerts, lifecycle
 from bdh_sdk.settings import app_setting
 
-from . import aeroapi, store
+from . import aeroapi, calsync, store
 
 log = logging.getLogger(__name__)
 
@@ -230,10 +233,13 @@ def poke():
 def _run():
     while True:
         try:
+            if calsync.due():
+                calsync.reconcile()  # never raises
             tick()
             sync_lifecycle()
             nxt = store.next_wake()
             wait = 300 if nxt is None else max(1.0, min(300.0, nxt - time.time()))
+            wait = max(1.0, min(wait, calsync.next_due() - time.time()))
         except Exception:
             log.exception("flights: tick failed")
             wait = 60
@@ -247,4 +253,5 @@ def start():
         if _started:
             return
         _started = True
+    calsync.subscribe(poke)
     threading.Thread(target=_run, daemon=True, name="flights-worker").start()
