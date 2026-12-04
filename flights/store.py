@@ -441,6 +441,38 @@ def next_wake(now=None):
     return min(times) if times else None
 
 
+AWAKE_BEFORE = 2 * 3600  # the app stays up from this long before departure...
+AWAKE_AFTER = 30 * 60  # ...until this long after the expected arrival (or until it lands)
+AWAKE_NO_ARRIVAL = 12 * 3600  # how long after departure to assume when there's no arrival time
+
+
+def awake_plan(now=None):
+    """``(hold_until, wake_at)`` for the on-demand app; either may be None.
+
+    The app holds itself up while a flight is within ``AWAKE_BEFORE`` of
+    departure until it lands (at most ``AWAKE_AFTER`` past its arrival
+    estimate). Before that it asks to be woken for the flight's window, or
+    sooner for a scheduled poll (24 h out, then hourly). Landed, cancelled
+    and diverted flights need nothing.
+    """
+    now = time.time() if now is None else now
+    hold = wake = None
+    for f in flights():
+        if phase(f) in (LANDED, CANCELLED, DIVERTED):
+            continue
+        dep = dep_time(f)
+        if dep is None:
+            continue
+        if dep - AWAKE_BEFORE > now:
+            at = min(dep - AWAKE_BEFORE, max(f.get("next_poll") or dep, now))
+            wake = min(wake or float("inf"), at)
+            continue
+        end = (arr_time(f) or dep + AWAKE_NO_ARRIVAL) + AWAKE_AFTER
+        if end > now:
+            hold = max(hold or 0, end)
+    return hold, wake
+
+
 def cached_position(flight_id, now=None):
     """(True, position-or-None) while a recent lookup is cached, else (False, None)."""
     now = time.time() if now is None else now

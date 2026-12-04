@@ -10,3 +10,5 @@ jobs:
     uses: blackdiamondhub/bdh-sdk/.github/workflows/app-ci.yml@v0
     with:
       app_id: flights
+      # bdh_sdk.lifecycle is new in 0.62.0b1; drop this once 0.62.0 is stable (v0).
+      sdk_ref: v0.62.0b1
